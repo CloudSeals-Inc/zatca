@@ -1,0 +1,42 @@
+# --- Terraform ------------------------------------------------------------
+# State holds every secret the stack was given in plaintext: the basic-auth
+# password, the database secret ARN, the KMS key. It never belongs in git.
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+.terraform/
+.terraform.lock.hcl
+.terraform.tfstate.lock.info
+tfplan
+*.tfplan
+crash.log
+crash.*.log
+
+# Real values, including credentials. terraform.tfvars.example is committed.
+terraform.tfvars
+*.auto.tfvars
+
+# --- Python ---------------------------------------------------------------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Secrets --------------------------------------------------------------
+.env
+.env.*
+*.pem
+*.key
+*-key.json
+credentials.json
+
+# --- Local scratch --------------------------------------------------------
+_to_delete/
+.DS_Store
+
+# FUSE leftovers from editing over a mounted filesystem
+.fuse_hidden*

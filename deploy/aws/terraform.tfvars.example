@@ -1,0 +1,41 @@
+# Copy to terraform.tfvars and adjust. Do not commit terraform.tfvars.
+
+region    = "me-central-1"
+tenant_id = "elect-group"
+
+# Match this to the machine you build the image on. On an Apple Silicon Mac,
+# ARM64 builds natively — no emulation, and Graviton Fargate is cheaper than
+# the x86 equivalent. build_and_push.sh reads this, so the two cannot drift.
+cpu_architecture = "ARM64"
+
+# First apply: leave container_image unset. The service holds at zero tasks and
+# the schedule stays disabled until an image reference is given, so the stack
+# comes up without a service failing to pull. Push an image with
+# ./build_and_push.sh, then set this and apply again.
+# container_image = "123456789012.dkr.ecr.me-central-1.amazonaws.com/zatca-elect-group-assurance:2026-08-12"
+
+service_desired_count = 2
+schedule_enabled      = true
+
+# Proof of concept: no persistent state is required, and the standing database
+# cost is the largest line on the bill. Turn it on when run history must be kept.
+create_database = false
+
+# Commissioning only. Issue an ACM certificate for the internal hostname and set
+# it here before any real data is loaded.
+# certificate_arn = "arn:aws:acm:me-central-1:123456789012:certificate/..."
+
+# Ranges permitted to reach the internal load balancer. Empty means the VPC only.
+# allowed_client_cidrs = ["10.20.0.0/16"]
+
+# Prove the deployment out with GOVERNANCE, which can be undone. Move to
+# COMPLIANCE before real evidence is written — and understand that COMPLIANCE
+# cannot be reversed, by anyone, including the account root.
+evidence_object_lock_mode = "GOVERNANCE"
+
+# Specification items. Confirm every one of these with the customer's
+# e-invoicing provider before relying on the output. See the README.
+# genesis_pih            = ""
+simplified_window_days = 30
+standard_window_days   = 14
+value_tolerance        = "0.01"

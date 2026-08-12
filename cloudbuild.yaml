@@ -1,0 +1,44 @@
+substitutions:
+  _REGION: me-central2
+  _SERVICE: zatca-assurance
+  _REPO: cloudseals
+
+steps:
+  - name: python:3.12-slim
+    id: test
+    entrypoint: bash
+    args:
+      - -c
+      - pip install -q -r requirements.txt pytest && PYTHONPATH=src python -m pytest tests -q
+
+  - name: gcr.io/cloud-builders/docker
+    id: build
+    args: [build, '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA',
+           '-t', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:latest', '.']
+
+  - name: gcr.io/cloud-builders/docker
+    id: push
+    args: [push, '--all-tags', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}']
+
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    id: deploy
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA
+      - --region=${_REGION}
+      - --no-allow-unauthenticated          # IAM only; no public ingress
+      - --ingress=internal-and-cloud-load-balancing
+      - --service-account=zatca-assurance@$PROJECT_ID.iam.gserviceaccount.com
+      - --set-env-vars=ENVIRONMENT=prod,GCP_PROJECT=$PROJECT_ID,GCP_REGION=${_REGION}
+      - --set-secrets=OPERA_SECRET_REF=opera-credentials:latest
+      - --cpu=2
+      - --memory=2Gi
+      - --min-instances=0
+      - --max-instances=10
+      - --timeout=3600
+
+options:
+  logging: CLOUD_LOGGING_ONLY

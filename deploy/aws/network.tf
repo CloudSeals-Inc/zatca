@@ -44,13 +44,12 @@ resource "aws_subnet" "public" {
 
 # --- egress, only if asked for -------------------------------------------------
 
-# The gateway is created for two unrelated reasons, and only one of them is
-# egress. NAT needs it as the public subnets' default route. CloudFront needs it
-# attached before it will accept the load balancer as a VPC origin -- an
-# entitlement check, not a data path: no private route table points at it, and
-# the load balancer stays internal. Creating it does not open the VPC.
+# Back to NAT-only. The gateway was briefly created unconditionally, because a
+# CloudFront VPC origin will not attach to a VPC without one. There is no VPC
+# origin any more -- the Function URL is Lambda's own endpoint, outside the VPC --
+# so the only reason to have a gateway is egress that was asked for.
 resource "aws_internet_gateway" "this" {
-  count = var.enable_nat_gateway || local.public_link ? 1 : 0
+  count = var.enable_nat_gateway ? 1 : 0
 
   vpc_id = aws_vpc.this.id
   tags   = { Name = "${local.name}-igw" }

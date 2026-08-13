@@ -3,9 +3,32 @@ output "region" {
   value       = var.region
 }
 
-output "service_url" {
-  description = "Internal endpoint. Resolvable only from inside the VPC or an attached network."
-  value       = "${var.certificate_arn != "" ? "https" : "http"}://${aws_lb.this.dns_name}"
+output "public_url" {
+  description = <<-EOT
+    The application. A Lambda Function URL: public HTTPS, no load balancer and no
+    CloudFront distribution in front of it, and — because authorization_type is
+    NONE — no authentication either. Anyone with this URL reaches the app.
+
+    Empty until an image has been pushed and container_image is set: a Lambda
+    function cannot be created against an image that does not exist yet.
+  EOT
+  value = local.image_exists ? aws_lambda_function_url.api[0].function_url : null
+}
+
+output "api_function_name" {
+  description = "For logs: aws logs tail /aws/lambda/<this> --follow"
+  value       = local.image_exists ? aws_lambda_function.api[0].function_name : null
+}
+
+output "job_function_name" {
+  description = <<-EOT
+    The reconciliation function. Run one by hand:
+
+        aws lambda invoke --function-name <this> \
+          --payload '{"period":"yesterday"}' --cli-binary-format raw-in-base64-out \
+          /dev/stdout
+  EOT
+  value = local.image_exists ? aws_lambda_function.job[0].function_name : null
 }
 
 output "evidence_bucket" {
@@ -31,9 +54,9 @@ output "ecr_repository_url" {
 output "docker_platform" {
   description = <<-EOT
     The --platform value the image must be built for. An image built for the
-    other architecture is accepted by ECR and then fails at task start with an
-    exec format error, which is a slow thing to work out from a stopped task.
-    build_and_push.sh reads this rather than assuming.
+    other architecture is accepted by ECR and then fails at the first invocation
+    with an exec format error, which is a slow thing to work out from a cold
+    start. build_and_push.sh reads this rather than assuming.
   EOT
   value       = var.cpu_architecture == "ARM64" ? "linux/arm64" : "linux/amd64"
 }
@@ -60,5 +83,5 @@ output "alerts_topic_arn" {
 
 output "schedule_name" {
   description = "Daily reconciliation schedule."
-  value       = aws_scheduler_schedule.daily.name
+  value       = local.image_exists ? aws_scheduler_schedule.daily[0].name : null
 }

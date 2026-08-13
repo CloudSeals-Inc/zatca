@@ -107,16 +107,6 @@ variable "staging_expiration_days" {
   description = "Lifecycle expiry for the staging bucket, in days."
 }
 
-variable "enable_alb_access_logs" {
-  type        = bool
-  default     = false
-  description = <<-EOT
-    Write ALB access logs to a dedicated bucket. Off by default because the
-    bucket policy depends on the log-delivery principal used by the target
-    region; enable it once, confirm the first apply succeeds, and leave it on.
-  EOT
-}
-
 variable "log_retention_days" {
   type        = number
   default     = 365
@@ -146,16 +136,86 @@ variable "image_tag" {
   description = "Tag used when container_image is empty."
 }
 
-variable "task_cpu" {
+variable "lambda_memory_mb" {
   type        = number
   default     = 2048
-  description = "Fargate task CPU units. 2048 = 2 vCPU, matching the Cloud Run allocation."
+  description = <<-EOT
+    Memory for the API function, in MiB. Lambda allocates CPU in proportion to
+    memory — roughly one full vCPU at 1769 MiB — so this is the CPU dial as well.
+    2048 is a little over one vCPU, which is where a FastAPI cold start stops
+    being noticeable.
+  EOT
+
+  validation {
+    condition     = var.lambda_memory_mb >= 512 && var.lambda_memory_mb <= 10240
+    error_message = "lambda_memory_mb must be between 512 and 10240."
+  }
 }
 
-variable "task_memory" {
+variable "lambda_job_memory_mb" {
   type        = number
-  default     = 4096
-  description = "Fargate task memory in MiB. 2 vCPU requires at least 4096."
+  default     = 3008
+  description = <<-EOT
+    Memory for the reconciliation function, in MiB. Higher than the API because
+    a full-population run holds the whole period in memory, and because more
+    memory means more CPU and therefore a run that finishes further inside the
+    15-minute ceiling. This is the first thing to raise if a run times out.
+
+    3008 rather than a round 4096 for a reason worth knowing: Lambda's documented
+    ceiling is 10240 MiB, but that is a *per-account quota* and a fresh account
+    starts at 3008. CreateFunction above the quota fails with a ValidationException
+    that names the limit but not the quota, which reads like a hard product limit
+    and is not one. Raise it under Service Quotas → Lambda → "Function memory",
+    then raise this.
+  EOT
+
+  validation {
+    condition     = var.lambda_job_memory_mb >= 512 && var.lambda_job_memory_mb <= 10240
+    error_message = "lambda_job_memory_mb must be between 512 and 10240 — and no higher than the account's Lambda function-memory quota, which starts at 3008."
+  }
+}
+
+variable "lambda_timeout_seconds" {
+  type        = number
+  default     = 900
+  description = <<-EOT
+    Invocation timeout. 900 is Lambda's maximum and there is no reason to ask for
+    less: a reconciliation either finishes or it does not, and a shorter timeout
+    only turns a slow run into a failed one.
+
+    This ceiling is the real constraint the Lambda deployment imposes. If a
+    reconciliation cannot finish in fifteen minutes, raising memory buys some
+    headroom, but the answer past that is to partition the run by property or to
+    move the job — and only the job — back to a Fargate task.
+  EOT
+
+  validation {
+    condition     = var.lambda_timeout_seconds >= 30 && var.lambda_timeout_seconds <= 900
+    error_message = "lambda_timeout_seconds must be between 30 and 900."
+  }
+}
+
+variable "job_reserved_concurrency" {
+  type        = number
+  default     = -1
+  description = <<-EOT
+    Reserved concurrency for the reconciliation function. -1 means unreserved.
+
+    1 is the correct value: two concurrent runs over the same period both write
+    evidence, and the ledger's hash chain has one head. It is not the default
+    because reserving concurrency subtracts from the account's unreserved pool and
+    AWS will not take that pool below 10 — and a new account's entire concurrency
+    quota is 10, so reserving even 1 is rejected with InvalidParameterValueException.
+
+    Raise Service Quotas -> Lambda -> "Concurrent executions" first, then set this
+    to 1. The same quota caps how many API requests can be served at once, so it is
+    worth raising for its own sake before anyone but the demo audience uses the link.
+  EOT
+
+  validation {
+    condition     = var.job_reserved_concurrency == -1 || var.job_reserved_concurrency >= 1
+    error_message = "job_reserved_concurrency must be -1 (unreserved) or at least 1."
+  }
 }
 
 variable "cpu_architecture" {
@@ -167,33 +227,6 @@ variable "cpu_architecture" {
     condition     = contains(["X86_64", "ARM64"], var.cpu_architecture)
     error_message = "cpu_architecture must be X86_64 or ARM64."
   }
-}
-
-variable "service_desired_count" {
-  type        = number
-  default     = 2
-  description = "Number of API tasks. Set to 0 for the first apply, before an image exists."
-}
-
-variable "certificate_arn" {
-  type        = string
-  default     = ""
-  description = <<-EOT
-    ACM certificate for the internal load balancer. When set, the listener is
-    HTTPS on 443 with a TLS 1.3 policy. When empty, the listener is plain HTTP on
-    80 — acceptable only inside a private VPC during commissioning, and it should
-    not stay that way.
-  EOT
-}
-
-variable "allowed_client_cidrs" {
-  type        = list(string)
-  default     = []
-  description = <<-EOT
-    CIDR blocks permitted to reach the internal load balancer. Empty means the
-    VPC CIDR only. Add the customer's on-premises or transit-attached ranges
-    here; do not widen the security group by hand.
-  EOT
 }
 
 # --- database ----------------------------------------------------------------
@@ -299,6 +332,20 @@ variable "schedule_expression" {
   type        = string
   default     = "cron(0 3 * * ? *)"
   description = "Daily reconciliation schedule. 03:00, after the overnight audit."
+}
+
+variable "schedule_period" {
+  type        = string
+  default     = "month-to-date"
+  description = <<-EOT
+    Period the scheduled run reconciles. Passed to the job function as its event
+    payload, so changing it needs an apply but not a rebuild.
+  EOT
+
+  validation {
+    condition     = contains(["yesterday", "month-to-date", "last-month", "last-7-days"], var.schedule_period)
+    error_message = "schedule_period must be one of: yesterday, month-to-date, last-month, last-7-days."
+  }
 }
 
 variable "schedule_timezone" {

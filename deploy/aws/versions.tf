@@ -40,10 +40,9 @@ data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
 locals {
-  name           = "${var.name_prefix}-${var.tenant_id}"
-  account_id     = data.aws_caller_identity.current.account_id
-  partition      = data.aws_partition.current.partition
-  container_name = "assurance"
+  name       = "${var.name_prefix}-${var.tenant_id}"
+  account_id = data.aws_caller_identity.current.account_id
+  partition  = data.aws_partition.current.partition
 
   # Evidence is retained for seven years. Expressed in days here because S3
   # Object Lock takes days; the GCP stack expressed the same period in seconds.

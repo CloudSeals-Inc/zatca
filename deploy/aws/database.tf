@@ -17,18 +17,18 @@ resource "aws_security_group" "db" {
   count = var.create_database ? 1 : 0
 
   name        = "${local.name}-db"
-  description = "PostgreSQL, reachable only from the service tasks"
+  description = "PostgreSQL, reachable only from the application functions"
   vpc_id      = aws_vpc.this.id
 
   tags = { Name = "${local.name}-db" }
 }
 
-resource "aws_vpc_security_group_ingress_rule" "db_from_tasks" {
+resource "aws_vpc_security_group_ingress_rule" "db_from_lambda" {
   count = var.create_database ? 1 : 0
 
   security_group_id            = aws_security_group.db[0].id
-  description                  = "PostgreSQL from the service tasks"
-  referenced_security_group_id = aws_security_group.tasks.id
+  description                  = "PostgreSQL from the API and job functions"
+  referenced_security_group_id = aws_security_group.lambda.id
   from_port                    = 5432
   to_port                      = 5432
   ip_protocol                  = "tcp"

@@ -211,54 +211,6 @@ resource "aws_s3_bucket_policy" "staging" {
   depends_on = [aws_s3_bucket_public_access_block.staging]
 }
 
-# --- load balancer access logs -------------------------------------------------
-
-resource "aws_s3_bucket" "alb_logs" {
-  count = var.enable_alb_access_logs ? 1 : 0
-
-  bucket = "${local.name}-alb-logs-${local.account_id}"
-}
-
-resource "aws_s3_bucket_public_access_block" "alb_logs" {
-  count = var.enable_alb_access_logs ? 1 : 0
-
-  bucket                  = aws_s3_bucket.alb_logs[0].id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
-}
-
-resource "aws_s3_bucket_lifecycle_configuration" "alb_logs" {
-  count = var.enable_alb_access_logs ? 1 : 0
-
-  bucket = aws_s3_bucket.alb_logs[0].id
-
-  rule {
-    id     = "expire"
-    status = "Enabled"
-    filter {}
-    expiration { days = 90 }
-  }
-}
-
-resource "aws_s3_bucket_policy" "alb_logs" {
-  count = var.enable_alb_access_logs ? 1 : 0
-
-  bucket = aws_s3_bucket.alb_logs[0].id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "logdelivery.elasticloadbalancing.amazonaws.com" }
-      Action    = "s3:PutObject"
-      Resource  = "${aws_s3_bucket.alb_logs[0].arn}/*"
-      Condition = {
-        StringEquals = { "aws:SourceAccount" = local.account_id }
-      }
-    }]
-  })
-
-  depends_on = [aws_s3_bucket_public_access_block.alb_logs]
-}
+# The load-balancer access-log bucket that used to live here is gone with the
+# load balancer. Lambda's equivalent is the function's own log group, created in
+# lambda.tf with the same KMS key and retention.

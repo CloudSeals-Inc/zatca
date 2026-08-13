@@ -8,6 +8,7 @@
 .terraform.lock.hcl
 .terraform.tfstate.lock.info
 tfplan
+tfplan-*
 *.tfplan
 crash.log
 crash.*.log
@@ -25,6 +26,9 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+frontend/node_modules/
+frontend/coverage/
+frontend/*.tsbuildinfo
 
 # --- Secrets --------------------------------------------------------------
 .env
@@ -36,6 +40,7 @@ credentials.json
 
 # --- Local scratch --------------------------------------------------------
 _to_delete/
+artifacts/
 .DS_Store
 
 # FUSE leftovers from editing over a mounted filesystem

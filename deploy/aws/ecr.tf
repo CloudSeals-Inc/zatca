@@ -31,20 +31,29 @@ resource "aws_ecr_lifecycle_policy" "this" {
   })
 }
 
+# Lambda pulls the image itself, at function create and update time, under the
+# lambda.amazonaws.com service principal -- there is no execution role in the
+# path the way there was with ECS. The SourceArn condition keeps the grant to
+# functions in this account rather than to the service at large.
 resource "aws_ecr_repository_policy" "this" {
   repository = aws_ecr_repository.this.name
 
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Sid       = "AllowTaskExecutionPull"
+      Sid       = "AllowLambdaPull"
       Effect    = "Allow"
-      Principal = { AWS = aws_iam_role.execution.arn }
+      Principal = { Service = "lambda.amazonaws.com" }
       Action = [
         "ecr:GetDownloadUrlForLayer",
         "ecr:BatchGetImage",
         "ecr:BatchCheckLayerAvailability",
       ]
+      Condition = {
+        StringLike = {
+          "aws:sourceArn" = "arn:${local.partition}:lambda:${var.region}:${local.account_id}:function:*"
+        }
+      }
     }]
   })
 }

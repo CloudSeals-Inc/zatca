@@ -117,6 +117,11 @@ resource "aws_kms_key" "storage" {
           "rds.amazonaws.com",
           "cloudwatch.amazonaws.com",
           "scheduler.amazonaws.com",
+          # The ECR repository is encrypted with this key. Lambda decrypts the
+          # image layers when it creates or updates a function; without this the
+          # function create fails with an opaque KMSAccessDenied.
+          "lambda.amazonaws.com",
+          "ecr.amazonaws.com",
         ] }
         Action = [
           "kms:Encrypt",

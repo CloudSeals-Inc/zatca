@@ -1,67 +1,18 @@
 # Identity and permissions.
 #
-# Two roles, because they are used at different times by different components:
+# One role for the application, one for the scheduler.
 #
-#   execution — used by the ECS agent before the container starts, to pull the
-#               image and inject secrets. The application never assumes it.
-#   task      — used by the application itself. This is the one that matters.
+# The ECS variant of this stack needed two application roles: an execution role
+# used by the ECS agent to pull the image and inject secrets before the container
+# started, and a task role used by the code. Lambda has no equivalent split --
+# the service pulls the image under its own service principal, granted in the ECR
+# repository policy -- so the execution role is gone and the role named "task"
+# here is the only identity the application ever has.
 #
-# The task role can create evidence objects. It cannot delete them, cannot
-# overwrite a retention period, and cannot decrypt with the signing key. That
-# separation — write history, not rewrite it — is the whole point, and it is
-# expressed as an explicit Deny so that a later grant cannot quietly widen it.
-
-# --- execution role -----------------------------------------------------------
-
-resource "aws_iam_role" "execution" {
-  name = "${local.name}-execution"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "ecs-tasks.amazonaws.com" }
-      Action    = "sts:AssumeRole"
-      Condition = {
-        StringEquals = { "aws:SourceAccount" = local.account_id }
-      }
-    }]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "execution_managed" {
-  role       = aws_iam_role.execution.name
-  policy_arn = "arn:${local.partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
-}
-
-resource "aws_iam_role_policy" "execution_secrets" {
-  name = "read-injected-secrets"
-  role = aws_iam_role.execution.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = concat(
-      [
-        {
-          Sid      = "DecryptForSecretsAndLogs"
-          Effect   = "Allow"
-          Action   = ["kms:Decrypt", "kms:DescribeKey"]
-          Resource = aws_kms_key.storage.arn
-        },
-      ],
-      length(local.injected_secret_arns) > 0 ? [
-        {
-          Sid      = "ReadSecrets"
-          Effect   = "Allow"
-          Action   = ["secretsmanager:GetSecretValue"]
-          Resource = local.injected_secret_arns
-        },
-      ] : []
-    )
-  })
-}
-
-# --- task role ----------------------------------------------------------------
+# That role can create evidence objects. It cannot delete them, cannot overwrite
+# a retention period, and cannot decrypt with the signing key. That separation --
+# write history, not rewrite it -- is the whole point, and it is expressed as an
+# explicit Deny so that a later grant cannot quietly widen it.
 
 resource "aws_iam_role" "task" {
   name = "${local.name}-task"
@@ -70,13 +21,21 @@ resource "aws_iam_role" "task" {
     Version = "2012-10-17"
     Statement = [{
       Effect    = "Allow"
-      Principal = { Service = "ecs-tasks.amazonaws.com" }
+      Principal = { Service = "lambda.amazonaws.com" }
       Action    = "sts:AssumeRole"
       Condition = {
         StringEquals = { "aws:SourceAccount" = local.account_id }
       }
     }]
   })
+}
+
+# Creating and deleting the elastic network interfaces that put the function in
+# the private subnets. This is the one place a managed policy is the right answer:
+# the actions are account-wide by necessity and AWS keeps the list current.
+resource "aws_iam_role_policy_attachment" "task_vpc_access" {
+  role       = aws_iam_role.task.name
+  policy_arn = "arn:${local.partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
 }
 
 locals {
@@ -87,9 +46,11 @@ locals {
     try(var.source_secret_arns.ledger, ""),
   ])
 
-  # The database master secret is injected at container start; source
-  # credentials are resolved at call time by the adapter that needs them.
-  injected_secret_arns = var.create_database ? [
+  # The database master secret, read at call time by config.py. Under ECS this
+  # was injected by the agent; a Lambda function has to fetch it itself, which is
+  # the better arrangement anyway -- the value never lands in a configuration
+  # object that lambda:GetFunction would return.
+  database_secret_arns = var.create_database ? [
     aws_db_instance.this[0].master_user_secret[0].secret_arn
   ] : []
 }
@@ -179,12 +140,12 @@ resource "aws_iam_role_policy" "task" {
           Resource = "*"
         },
       ],
-      length(local.configured_secret_arns) > 0 ? [
+      length(concat(local.configured_secret_arns, local.database_secret_arns)) > 0 ? [
         {
-          Sid      = "ResolveSourceCredentialsAtCallTime"
+          Sid      = "ResolveCredentialsAtCallTime"
           Effect   = "Allow"
           Action   = ["secretsmanager:GetSecretValue"]
-          Resource = local.configured_secret_arns
+          Resource = concat(local.configured_secret_arns, local.database_secret_arns)
         },
       ] : [],
       var.create_database ? [
@@ -218,42 +179,37 @@ resource "aws_iam_role" "scheduler" {
 }
 
 resource "aws_iam_role_policy" "scheduler" {
-  name = "run-reconciliation-task"
+  name = "invoke-reconciliation"
   role = aws_iam_role.scheduler.id
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "RunTheJobTask"
-        Effect   = "Allow"
-        Action   = ["ecs:RunTask"]
-        Resource = "arn:${local.partition}:ecs:${var.region}:${local.account_id}:task-definition/${aws_ecs_task_definition.job.family}:*"
-        Condition = {
-          ArnEquals = { "ecs:cluster" = aws_ecs_cluster.this.arn }
-        }
-      },
-      {
-        Sid      = "PassTheTaskRoles"
-        Effect   = "Allow"
-        Action   = ["iam:PassRole"]
-        Resource = [aws_iam_role.task.arn, aws_iam_role.execution.arn]
-        Condition = {
-          StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" }
-        }
-      },
-      {
-        Sid      = "DeadLetter"
-        Effect   = "Allow"
-        Action   = ["sqs:SendMessage"]
-        Resource = aws_sqs_queue.scheduler_dlq.arn
-      },
-      {
-        Sid      = "EncryptDeadLetterMessages"
-        Effect   = "Allow"
-        Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
-        Resource = aws_kms_key.storage.arn
-      },
-    ]
+    Statement = concat(
+      local.image_exists ? [
+        {
+          Sid      = "InvokeTheJobFunction"
+          Effect   = "Allow"
+          Action   = ["lambda:InvokeFunction"]
+          Resource = [
+            aws_lambda_function.job[0].arn,
+            "${aws_lambda_function.job[0].arn}:*",
+          ]
+        },
+      ] : [],
+      [
+        {
+          Sid      = "DeadLetter"
+          Effect   = "Allow"
+          Action   = ["sqs:SendMessage"]
+          Resource = aws_sqs_queue.scheduler_dlq.arn
+        },
+        {
+          Sid      = "EncryptDeadLetterMessages"
+          Effect   = "Allow"
+          Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
+          Resource = aws_kms_key.storage.arn
+        },
+      ]
+    )
   })
 }

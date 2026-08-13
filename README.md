@@ -45,6 +45,25 @@ PYTHONPATH=src uvicorn zatca_assurance.api.main:app --reload --port 8080
 curl -X POST "localhost:8080/v1/reconciliations?period_start=2026-07-01&period_end=2026-07-31"
 ```
 
+## Assurance Control Room
+
+The operator UI is a React and TypeScript application in `frontend/`. Its
+production build is served by the same FastAPI/Lambda service; Node is not
+required at runtime.
+
+```bash
+cd frontend
+npm ci
+npm run lint
+npm run typecheck
+npm run test
+npm run build
+```
+
+For live frontend development, start `./run_local.sh 8080`, then run
+`npm run dev` inside `frontend/` and open the Vite URL. The development server
+proxies the health and reconciliation routes to FastAPI.
+
 With `ENVIRONMENT=local` and no `EVIDENCE_BUCKET`, evidence is built and
 verified in memory but not persisted, and signing falls back to the development
 Ed25519 signer. Neither is permitted when `ENVIRONMENT=prod`: the service

@@ -1,0 +1,16 @@
+# The Lambda image needs only the application sources, frontend build inputs,
+# and Python dependency manifest. Everything else, including ignored local
+# infrastructure state and credentials, stays outside the Docker build context.
+*
+!Dockerfile
+!requirements.txt
+!frontend/
+!frontend/**
+!src/
+!src/**
+
+frontend/node_modules/
+frontend/coverage/
+**/__pycache__/
+*.pyc
+.DS_Store

@@ -3,5 +3,11 @@ uvicorn[standard]==0.34.0
 pydantic==2.10.4
 sqlalchemy==2.0.36
 cryptography==44.0.0
-psycopg[binary]==3.2.3
+# 3.2.3 shipped no wheel past cp313, so it cannot be installed on a 3.14
+# interpreter. 3.2.13 covers cp39 through cp314 and still covers cp312, which is
+# what the Lambda base image runs — one pin that works in both places.
+psycopg[binary]==3.2.13
 boto3>=1.35,<2
+
+# ASGI adapter: lets the same FastAPI app serve a Lambda Function URL event.
+mangum==0.19.0

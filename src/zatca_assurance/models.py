@@ -157,6 +157,12 @@ class ReconciliationResult(_Base):
     issued_not_posted: tuple[str, ...] = Field(default_factory=tuple)     # A \ C
     posted_not_accepted: tuple[str, ...] = Field(default_factory=tuple)   # C \ B
 
+    # Count and value for each of the four differences, keyed by the field names
+    # above. A count on its own does not tell a CFO whether a difference matters:
+    # four invoices can be a rounding artefact or a material exposure, and only
+    # the value distinguishes them.
+    difference_totals: dict[str, PopulationTotals] = Field(default_factory=dict)
+
     chain_findings: tuple[ChainFinding, ...] = Field(default_factory=tuple)
     exceptions: tuple[ReconciliationException, ...] = Field(default_factory=tuple)
 

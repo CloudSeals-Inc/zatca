@@ -73,6 +73,37 @@ DEFAULT_CORRECTION_WINDOW_DAYS: dict[InvoiceType, int] = {
 _ZERO = Decimal("0")
 
 
+def _difference_totals(
+    numbers: Sequence[str],
+    issued_by_no: dict[str, OperaInvoice],
+    posted_by_no: dict[str, LedgerEntry],
+) -> PopulationTotals:
+    """Count and value for one difference.
+
+    The property system is the preferred source of value, because it is the
+    system that raised the invoice. Where a difference contains invoice numbers
+    the property system has never heard of -- B \\ A, accepted by the authority
+    but not issued in Opera -- the ledger is used instead. Where neither holds the
+    number, the count still increments and the value contributes nothing: an
+    invoice number the authority accepted that neither the property system nor
+    the ledger can account for is the most serious finding in the reconciliation,
+    and silently dropping it from the count to keep the value tidy would be the
+    wrong trade.
+    """
+    items: list[tuple[Decimal, Decimal]] = []
+    for no in numbers:
+        inv = issued_by_no.get(no)
+        if inv is not None:
+            items.append((inv.net_amount, inv.vat_amount))
+            continue
+        entry = posted_by_no.get(no)
+        if entry is not None:
+            items.append((entry.net_amount, entry.vat_amount))
+            continue
+        items.append((_ZERO, _ZERO))
+    return _totals(items)
+
+
 def _totals(items: Sequence[tuple[Decimal, Decimal]]) -> PopulationTotals:
     return PopulationTotals(
         count=len(items),
@@ -289,6 +320,12 @@ def reconcile(
         accepted_not_issued=tuple(b_not_a),
         issued_not_posted=tuple(a_not_c),
         posted_not_accepted=tuple(c_not_b),
+        difference_totals={
+            "issued_not_accepted": _difference_totals(a_not_b, issued_by_no, posted_by_no),
+            "accepted_not_issued": _difference_totals(b_not_a, issued_by_no, posted_by_no),
+            "issued_not_posted": _difference_totals(a_not_c, issued_by_no, posted_by_no),
+            "posted_not_accepted": _difference_totals(c_not_b, issued_by_no, posted_by_no),
+        },
         chain_findings=tuple(chain_findings),
         exceptions=tuple(exceptions),
     )

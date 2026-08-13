@@ -321,3 +321,57 @@ class TestEndToEnd:
         )
         assert verify_evidence(ledger.records,
                                public_key_hex=signer.public_key_hex()) == []
+
+def test_difference_totals_carry_count_and_value():
+    """A count alone cannot tell a reader whether a difference matters.
+
+    Four invoices can be a rounding artefact or a filing exposure, and only the
+    value distinguishes them. This pins the totals to the populations they are
+    drawn from so the dashboard and the CSV can never disagree with each other.
+    """
+    invoices, generation, submissions, ledger = generate(n_invoices=600, seed=13)
+    result = reconcile(
+        issued=invoices,
+        generated=generation,
+        submissions=submissions,
+        posted=ledger,
+        period_start=date(2026, 7, 1),
+        period_end=date(2026, 12, 31),
+        as_of=date(2026, 8, 12),
+    )
+
+    keys = (
+        "issued_not_accepted",
+        "accepted_not_issued",
+        "issued_not_posted",
+        "posted_not_accepted",
+    )
+    assert set(result.difference_totals) == set(keys)
+
+    issued_by_no = {i.invoice_number: i for i in invoices}
+    posted_by_no = {p.invoice_number: p for p in ledger}
+
+    for key in keys:
+        numbers = getattr(result, key)
+        totals = result.difference_totals[key]
+
+        # The count is the length of the difference itself, never a filtered
+        # subset: an invoice number neither side can account for still counts.
+        assert totals.count == len(numbers)
+
+        expected_net = sum(
+            (
+                (issued_by_no.get(no) or posted_by_no.get(no)).net_amount
+                if (no in issued_by_no or no in posted_by_no)
+                else Decimal("0")
+            )
+            for no in numbers
+        ) or Decimal("0")
+        assert totals.net_total == expected_net
+
+    # An empty difference reports zero value, not a missing entry -- the
+    # dashboard renders every difference whether or not it is populated.
+    for key in keys:
+        if not getattr(result, key):
+            assert result.difference_totals[key].count == 0
+            assert result.difference_totals[key].net_total == Decimal("0")

@@ -14,6 +14,7 @@ from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from ..config import load_settings, Settings
@@ -51,8 +52,15 @@ def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
 
 
+# Vite emits immutable, content-hashed bundles below ``assets``. They remain on
+# the same origin as the API, so the deployed Lambda needs no Node runtime, CDN,
+# or second public service.
+app.mount("/assets", StaticFiles(directory=STATIC_DIR / "assets"), name="frontend-assets")
+
+
 class HealthResponse(BaseModel):
     status: str
+    tenant: str
     environment: str
     signing: str
     evidence: str
@@ -62,6 +70,7 @@ class HealthResponse(BaseModel):
 def healthz(settings: Settings = Depends(get_settings)) -> HealthResponse:
     return HealthResponse(
         status="ok",
+        tenant=settings.tenant_id,
         environment=settings.environment,
         signing="kms" if settings.use_kms else "local-dev",
         evidence=settings.evidence_bucket or "not-persisted",
@@ -145,11 +154,22 @@ def create_reconciliation(
         # below. A consumer that counted the list would silently under-report as
         # soon as a period produced more than the cap.
         "exception_count": len(result.exceptions),
+        "exception_count_returned": min(len(result.exceptions), 200),
         "overdue_count": sum(
             1 for e in result.exceptions
             if e.days_remaining is not None and e.days_remaining < 0
         ),
+        "critical_count": sum(
+            1 for e in result.exceptions if e.priority.value == "critical"
+        ),
+        "closing_within_7_count": sum(
+            1 for e in result.exceptions
+            if e.days_remaining is not None and 0 <= e.days_remaining <= 7
+        ),
         "by_property": _by_property(result),
+        # Whose reconciliation this is. A report that does not name its subject is
+        # a report someone can mistake for another tenant's.
+        "tenant": settings.tenant_id,
         "run_id": result.run_id,
         "period": {"start": str(result.period_start), "end": str(result.period_end)},
         "properties": list(result.property_codes),
@@ -158,11 +178,20 @@ def create_reconciliation(
             "accepted": result.accepted.model_dump(mode="json"),
             "posted": result.posted.model_dump(mode="json"),
         },
+        # Count and value per difference. The counts were here before the values
+        # were, and a count alone cannot tell a reader whether a difference is a
+        # rounding artefact or a filing exposure.
         "differences": {
-            "issued_not_accepted": len(result.issued_not_accepted),
-            "accepted_not_issued": len(result.accepted_not_issued),
-            "issued_not_posted": len(result.issued_not_posted),
-            "posted_not_accepted": len(result.posted_not_accepted),
+            key: {
+                "count": totals.count,
+                "net_sar": str(totals.net_total),
+                "vat_sar": str(totals.vat_total),
+                # Capped: a difference can contain the whole population, and the
+                # full list belongs in the CSV rather than in a dashboard payload.
+                "invoices": list(getattr(result, key))[:100],
+                "invoice_count_returned": min(len(getattr(result, key)), 100),
+            }
+            for key, totals in result.difference_totals.items()
         },
         "chain_findings": [f.model_dump(mode="json") for f in result.chain_findings],
         "exception_summary": {k: {kk: str(vv) for kk, vv in v.items()}
